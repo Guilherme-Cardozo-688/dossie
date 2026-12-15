@@ -231,10 +231,73 @@ class _WalletPageState extends State<WalletPage> {
 
   bool get _modoSelecao => _selecionados.isNotEmpty;
 
+  static const _canal = MethodChannel('dossie/pdf');
+
   @override
   void initState() {
     super.initState();
-    _carregar();
+    _canal.setMethodCallHandler((call) async {
+      if (call.method == 'abrir' && call.arguments is Map) {
+        _abrirExterno(Map<String, dynamic>.from(call.arguments as Map));
+      }
+    });
+    _iniciar();
+  }
+
+  Future<void> _iniciar() async {
+    await _carregar();
+    if (!Platform.isAndroid) return;
+    try {
+      final pdf = await _canal.invokeMapMethod<String, dynamic>('inicial');
+      if (pdf != null) _abrirExterno(pdf);
+    } on PlatformException catch (_) {
+      _aviso('Não foi possível abrir o PDF recebido.', erro: true);
+    }
+  }
+
+  void _abrirExterno(Map<String, dynamic> pdf) {
+    final caminho = pdf['caminho'];
+    if (caminho is! String || !mounted) return;
+    final nome = (pdf['nome'] as String? ?? 'Documento')
+        .replaceAll(RegExp(r'\.pdf$', caseSensitive: false), '');
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => VisualizadorPage(
+        titulo: nome,
+        caminho: caminho,
+        onCompartilhar: () => _compartilharExterno(caminho, nome),
+        onSalvar: () => _salvarExterno(caminho, nome),
+      ),
+    ));
+  }
+
+  Future<void> _compartilharExterno(String caminho, String nome) async {
+    try {
+      await SharePlus.instance.share(ShareParams(
+        files: [XFile(caminho, mimeType: 'application/pdf')],
+        fileNameOverrides: ['${_nomeSeguro(nome)}.pdf'],
+      ));
+    } catch (_) {
+      _aviso('Não foi possível compartilhar.', erro: true);
+    }
+  }
+
+  Future<bool> _salvarExterno(String caminho, String sugestao) async {
+    final nome = await showDialog<String>(
+      context: context,
+      builder: (_) =>
+          _RenomearDialog(inicial: sugestao, titulo: 'Salvar no Dossiê'),
+    );
+    if (nome == null) return false;
+    try {
+      final doc = await _repo.adicionar(_docs, nome, caminho);
+      setState(() => _docs = [doc, ..._docs]);
+      _aviso('"${doc.nome}" salvo no Dossiê');
+      return true;
+    } catch (_) {
+      _aviso('Não foi possível salvar o PDF. Tente novamente.', erro: true);
+      return false;
+    }
   }
 
   Future<void> _carregar() async {
@@ -292,7 +355,7 @@ class _WalletPageState extends State<WalletPage> {
   void _abrir(Documento d) {
     Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => VisualizadorPage(
-        doc: d,
+        titulo: d.nome,
         caminho: _repo.caminho(d),
         onCompartilhar: () => _compartilhar([d]),
       ),
@@ -884,13 +947,15 @@ class _Estado extends StatelessWidget {
 class VisualizadorPage extends StatefulWidget {
   const VisualizadorPage({
     super.key,
-    required this.doc,
+    required this.titulo,
     required this.caminho,
     required this.onCompartilhar,
+    this.onSalvar,
   });
-  final Documento doc;
+  final String titulo;
   final String caminho;
   final VoidCallback onCompartilhar;
+  final Future<bool> Function()? onSalvar;
 
   @override
   State<VisualizadorPage> createState() => _VisualizadorPageState();
@@ -899,6 +964,19 @@ class VisualizadorPage extends StatefulWidget {
 class _VisualizadorPageState extends State<VisualizadorPage> {
   int? _pagina;
   int? _total;
+  bool _salvando = false;
+  bool _salvo = false;
+
+  Future<void> _salvar() async {
+    if (_salvando || _salvo) return;
+    setState(() => _salvando = true);
+    try {
+      final ok = await widget.onSalvar!();
+      if (mounted && ok) setState(() => _salvo = true);
+    } finally {
+      if (mounted) setState(() => _salvando = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -910,9 +988,34 @@ class _VisualizadorPageState extends State<VisualizadorPage> {
           icon: const Icon(Icons.arrow_back),
           onPressed: () => Navigator.pop(context),
         ),
-        title: Text(widget.doc.nome,
+        title: Text(widget.titulo,
             maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
+          if (widget.onSalvar != null)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: _salvo
+                  ? const TextButton(
+                      onPressed: null,
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(Icons.check, size: 18),
+                        SizedBox(width: 6),
+                        Text('Salvo'),
+                      ]),
+                    )
+                  : FilledButton.tonalIcon(
+                      style: FilledButton.styleFrom(
+                          minimumSize: const Size(48, 44)),
+                      onPressed: _salvando ? null : _salvar,
+                      icon: _salvando
+                          ? const SizedBox.square(
+                              dimension: 16,
+                              child:
+                                  CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.bookmark_add_outlined, size: 18),
+                      label: const Text('Salvar'),
+                    ),
+            ),
           IconButton(
             tooltip: 'Compartilhar',
             icon: const Icon(Icons.ios_share),
@@ -1084,8 +1187,9 @@ class _NovoDocumentoSheetState extends State<NovoDocumentoSheet> {
 }
 
 class _RenomearDialog extends StatefulWidget {
-  const _RenomearDialog({required this.inicial});
+  const _RenomearDialog({required this.inicial, this.titulo = 'Renomear'});
   final String inicial;
+  final String titulo;
 
   @override
   State<_RenomearDialog> createState() => _RenomearDialogState();
@@ -1108,7 +1212,7 @@ class _RenomearDialogState extends State<_RenomearDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Renomear'),
+      title: Text(widget.titulo),
       content: TextField(
         controller: _c,
         autofocus: true,
