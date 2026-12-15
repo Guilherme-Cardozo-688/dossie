@@ -828,11 +828,8 @@ class _CriadoPor extends StatelessWidget {
           Text('Criado por',
               style: tt.labelLarge?.copyWith(color: cs.onSurfaceVariant)),
           const SizedBox(height: 10),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(16),
-            child: Image.asset('assets/quiabo_vegano.png',
-                height: 96, fit: BoxFit.cover),
-          ),
+          Image.asset('assets/quiabo_vegano.png',
+              height: 72, fit: BoxFit.contain),
         ]),
       ),
     );

@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = "com.carteira.carteira_docs"
+    namespace = "com.quiabovegano.dossie"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -14,7 +14,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.carteira.carteira_docs"
+        applicationId = "com.quiabovegano.dossie"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
